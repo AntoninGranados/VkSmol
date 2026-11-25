@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -61,7 +62,12 @@ public:
     ImageHandle getSwapchainImage() const { return swapchainImage; }
     uint32_t getFrame() const { return currentFrame; }
 
-    void waitIdle() { device.waitIdle(); }
+    std::recursive_mutex& getMutex() { return mutex; }
+
+    void waitIdle() {
+        std::scoped_lock lock(mutex);
+        device.waitIdle();
+    }
 
     ImageHandle createImage(
         std::string name, VkFormat format, uint32_t width, uint32_t height, uint32_t layers = 1, uint32_t mips = 1
@@ -128,6 +134,7 @@ public:
     void flush();
 
 private:
+    std::recursive_mutex mutex;
     std::optional<Window&> window;
     Device device;
     const LogicalDevice& logicalDevice;

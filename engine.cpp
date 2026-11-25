@@ -25,6 +25,7 @@ Engine::Engine(const std::string& appName, uint32_t appVersion, std::optional<Wi
 }
 
 Engine::~Engine() {
+    std::scoped_lock lock(mutex);
     device.waitIdle();
 
     if (window) {
@@ -38,11 +39,13 @@ Engine::~Engine() {
 ImageHandle Engine::createImage(
     std::string name, VkFormat format, uint32_t width, uint32_t height, uint32_t layers, uint32_t mips
 ) {
+    std::scoped_lock lock(mutex);
     return resources.createImage(std::move(name), format, width, height, layers, mips);
 }
 
 ImageHandle Engine::importImage(std::string name, VkImage handle, VkImageView view, VkFormat format, uint32_t width, uint32_t height,
                                 ImageAccessInfo currentAccess) {
+    std::scoped_lock lock(mutex);
     return resources.importImage(std::move(name), handle, view, format, width, height, currentAccess);
 }
 
@@ -58,15 +61,18 @@ ImageHandle Engine::loadImage(const std::string& path) {
 }
 
 void Engine::destroyImage(ImageHandle image) {
+    std::scoped_lock lock(mutex);
     pendingTransfers.drop(image);
     resources.destroyImage(image);
 }
 
 void Engine::resizeImage(ImageHandle image, uint32_t width, uint32_t height) {
+    std::scoped_lock lock(mutex);
     if (resources.resizeImage(image, width, height)) pendingTransfers.drop(image);
 }
 
 void Engine::swapImages(ImageHandle a, ImageHandle b) {
+    std::scoped_lock lock(mutex);
     resources.swapImages(a, b);
     pendingTransfers.remap(a, b);
 }
@@ -91,6 +97,7 @@ VkFormat Engine::getImageFormat(ImageHandle image) const { return resources.getI
 VkImage Engine::getImage(ImageHandle image) const { return resources.getImage(image).image; }
 
 VkImageView Engine::getImageView(ImageRange image, std::optional<VkImageViewType> type) {
+    std::scoped_lock lock(mutex);
     return resources.getImageView(image, type);
 }
 
@@ -99,11 +106,13 @@ VkSampler Engine::getSampler(ImageHandle image) const { return resources.getImag
 ImageSubresourceRange Engine::resolveImageRange(ImageRange image) const { return resources.resolve(image); }
 
 void Engine::writeImage(ImageRange image, const void* data, size_t size) {
+    std::scoped_lock lock(mutex);
     pendingTransfers.writeImage(image, data, size);
 }
 
 void Engine::readImage(ImageRange image, void* out, size_t size) {
     if (size == 0) return;
+    std::scoped_lock lock(mutex);
     checkImageTransfer(resources, image, size);
 
     Buffer readback = device.createBuffer(VK_BUFFER_USAGE_TRANSFER_DST_BIT, size, BufferAllocMapped);
@@ -119,30 +128,38 @@ void Engine::readImage(ImageRange image, void* out, size_t size) {
     device.destroyBuffer(readback);
 }
 
-void Engine::copyImage(ImageRange source, ImageRange destination) { pendingTransfers.copyImage(source, destination); }
+void Engine::copyImage(ImageRange source, ImageRange destination) {
+    std::scoped_lock lock(mutex);
+    pendingTransfers.copyImage(source, destination);
+}
 
 // ——— Buffers —————————————————————————————————————————————————————————————————
 
 BufferHandle Engine::createBuffer(std::string name, size_t size, const void* initialData) {
+    std::scoped_lock lock(mutex);
     const BufferHandle buffer = resources.createBuffer(std::move(name), size);
     if (initialData) writeBuffer(buffer, initialData, size);
     return buffer;
 }
 
 BufferHandle Engine::importBuffer(std::string name, VkBuffer handle, size_t size) {
+    std::scoped_lock lock(mutex);
     return resources.importBuffer(std::move(name), handle, size);
 }
 
 void Engine::destroyBuffer(BufferHandle buffer) {
+    std::scoped_lock lock(mutex);
     pendingTransfers.drop(buffer);
     resources.destroyBuffer(buffer);
 }
 
 void Engine::resizeBuffer(BufferHandle buffer, size_t size) {
+    std::scoped_lock lock(mutex);
     if (resources.resizeBuffer(buffer, size)) pendingTransfers.drop(buffer);
 }
 
 void Engine::swapBuffers(BufferHandle a, BufferHandle b) {
+    std::scoped_lock lock(mutex);
     resources.swapBuffers(a, b);
     pendingTransfers.remap(a, b);
 }
@@ -154,11 +171,13 @@ size_t Engine::getBufferSize(BufferHandle buffer) const { return resources.getBu
 VkBuffer Engine::getBuffer(BufferHandle buffer) const { return resources.getBuffer(buffer).buffer; }
 
 void Engine::writeBuffer(BufferHandle buffer, const void* data, size_t size, size_t offset) {
+    std::scoped_lock lock(mutex);
     pendingTransfers.writeBuffer(buffer, offset, data, size);
 }
 
 void Engine::readBuffer(BufferHandle buffer, void* out, size_t size, size_t offset) {
     if (size == 0) return;
+    std::scoped_lock lock(mutex);
     checkBufferTransfer(resources, buffer, offset, size);
 
     Buffer readback = device.createBuffer(VK_BUFFER_USAGE_TRANSFER_DST_BIT, size, BufferAllocMapped);
@@ -175,12 +194,14 @@ void Engine::readBuffer(BufferHandle buffer, void* out, size_t size, size_t offs
 }
 
 void Engine::copyBuffer(BufferHandle source, BufferHandle destination, size_t size, size_t sourceOffset, size_t destinationOffset) {
+    std::scoped_lock lock(mutex);
     pendingTransfers.copyBuffer(source, destination, size, sourceOffset, destinationOffset);
 }
 
 // ——— Transfers ———————————————————————————————————————————————————————————————
 
 void Engine::flush() {
+    std::scoped_lock lock(mutex);
     if (pendingTransfers.empty()) return;
     device.immediateSubmit([&](const CommandBuffer& commandBuffer) { pendingTransfers.flush(commandBuffer); });
 }
@@ -208,6 +229,7 @@ void Engine::unregisterFence(const Fence& fence) {
 std::optional<uint32_t> Engine::acquireImage() {
     assert(swapchain);
     const std::optional<uint32_t> imageIndex = swapchain->acquire(imageAvailableSemaphores[currentFrame]);
+    std::scoped_lock lock(mutex);
     if (!imageIndex) {
         recreateSwapchain();
         return imageIndex;

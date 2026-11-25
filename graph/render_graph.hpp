@@ -56,6 +56,8 @@ public:
     void execute();
     void reset();
 
+    void setDetached();
+    void enableTimestamps();
     double getTimestampMs(const std::string& passName) const;
     std::string dump() const;
 
@@ -74,6 +76,8 @@ private:
     std::optional<ImageHandle> presentedImage;
     VkPipelineStageFlags2 acquireWaitStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
 
+    bool detached = false;
+    uint32_t ownFrame = 0;
     uint32_t frame = 0;
     std::array<CommandBuffer, MAX_FRAME_IN_FLIGHT> commandBuffers;
     std::array<Fence, MAX_FRAME_IN_FLIGHT> fences;
@@ -82,6 +86,7 @@ private:
     PassDescriptors descriptors;
     PassPipelines pipelines;
 
+    bool                 timestampsEnabled = false;
     VkQueryPool          timestampPool    = VK_NULL_HANDLE;
     uint32_t             numTimestamps    = 0;
     float                timestampPeriod  = 1.0f;

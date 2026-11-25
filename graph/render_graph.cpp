@@ -34,6 +34,7 @@ void RenderGraph::reset() {
 }
 
 void RenderGraph::release() {
+    std::scoped_lock lock(engine.mutex);
     device.waitIdle();
     for (const Fence& fence : fences) engine.unregisterFence(fence);
     if (timestampPool != VK_NULL_HANDLE) {
@@ -123,6 +124,7 @@ void RenderGraph::present(ImageHandle image) {
 
 void RenderGraph::bake(std::string pipelineCachePath) {
     assert(!baked);
+    std::scoped_lock lock(engine.mutex);
     std::vector<std::string> errors;
 
     resolveBindings(
@@ -173,7 +175,18 @@ void RenderGraph::destroySync() {
 
 // ——— Timestamps ——————————————————————————————————————————————————————————————
 
+void RenderGraph::setDetached() {
+    assert(!baked);
+    detached = true;
+}
+
+void RenderGraph::enableTimestamps() {
+    assert(!baked);
+    timestampsEnabled = true;
+}
+
 void RenderGraph::initTimestamps() {
+    if (!timestampsEnabled) return;
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(device.getPhysicalDevice().get(), &props);
     timestampPeriod = props.limits.timestampPeriod;
@@ -217,8 +230,13 @@ double RenderGraph::getTimestampMs(const std::string& passName) const {
 void RenderGraph::execute() {
     if (!baked) throw std::runtime_error("RenderGraph::execute() called before a successful bake()");
 
-    frame = engine.currentFrame;
-    engine.beginSlot();
+    if (detached) {
+        frame = ownFrame;
+    } else {
+        std::scoped_lock lock(engine.mutex);
+        frame = engine.currentFrame;
+        engine.beginSlot();
+    }
     Fence::wait({ &fences[frame] }, logicalDevice);
     readTimestamps();
 
@@ -227,6 +245,7 @@ void RenderGraph::execute() {
         imageIndex = engine.acquireImage();
         if (!imageIndex) return;
     }
+    std::scoped_lock lock(engine.mutex);
     resizeRelativeImages();
 
     Fence::reset({ &fences[frame] }, logicalDevice);
@@ -248,7 +267,12 @@ void RenderGraph::execute() {
         signalSemaphores.push_back(&engine.renderFinishedSemaphores[*imageIndex]);
     }
     device.getGraphicsQueue().submit({ &commandBuffer }, fences[frame], waitSemaphores, waitStages, signalSemaphores);
-    engine.registerFence(frame, fences[frame]);
+    if (detached) {
+        engine.registerFence(engine.currentFrame, fences[frame]);
+        ownFrame = (ownFrame + 1) % MAX_FRAME_IN_FLIGHT;
+    } else {
+        engine.registerFence(frame, fences[frame]);
+    }
 
     if (presentedImage) engine.presentImage(*imageIndex);
 }
@@ -256,8 +280,10 @@ void RenderGraph::execute() {
 void RenderGraph::recordPass(const CommandBuffer& commandBuffer, const PassInfo& pass) {
     const uint32_t base = (frame * numTimestamps + pass.id) * 2;
 
-    vkCmdResetQueryPool(commandBuffer.get(), timestampPool, base, 2);
-    logicalDevice.functions().cmdWriteTimestamp2(commandBuffer.get(), VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, timestampPool, base);
+    if (timestampPool) {
+        vkCmdResetQueryPool(commandBuffer.get(), timestampPool, base, 2);
+        logicalDevice.functions().cmdWriteTimestamp2(commandBuffer.get(), VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, timestampPool, base);
+    }
     device.beginDebugLabel(commandBuffer, pass.name);
     emitBarriers(commandBuffer, pass);
 
@@ -284,7 +310,8 @@ void RenderGraph::recordPass(const CommandBuffer& commandBuffer, const PassInfo&
     }
 
     device.endDebugLabel(commandBuffer);
-    logicalDevice.functions().cmdWriteTimestamp2(commandBuffer.get(), VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, timestampPool, base + 1);
+    if (timestampPool)
+        logicalDevice.functions().cmdWriteTimestamp2(commandBuffer.get(), VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, timestampPool, base + 1);
 }
 
 void RenderGraph::recordGraphicsPass(const CommandBuffer& commandBuffer, const PassInfo& pass) {
