@@ -6,9 +6,6 @@ namespace VkSmol {
 
 DeviceFeatureChain::DeviceFeatureChain(const EngineFeatures& requested, bool presentation) {
     extensions = {VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME};
-#ifdef __APPLE__
-    extensions.emplace_back("VK_KHR_portability_subset");
-#endif
     if (presentation) extensions.emplace_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     if (requested.bufferFloatAtomicAdd || requested.sharedFloatAtomicAdd || requested.imageFloatAtomicAdd)
         extensions.emplace_back(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);

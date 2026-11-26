@@ -11,12 +11,6 @@
 
 namespace VkSmol {
 
-const std::vector<const char*> instanceExtensions = {
-#ifdef __APPLE__
-    VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME,
-#endif
-};
-
 Device::Device(
     const std::string& appName, uint32_t appVersion, std::optional<const Window&> window, EngineFeatures features
 )
@@ -257,8 +251,6 @@ std::vector<const char*> Device::getRequiredInstanceExtensions(std::optional<con
     if (window)
         for (const char* ext : window->getRequiredInstanceExtensions())
             requiredExtensions.emplace_back(ext);
-
-    requiredExtensions.insert(requiredExtensions.end(), instanceExtensions.begin(), instanceExtensions.end());
 
     return requiredExtensions;
 }

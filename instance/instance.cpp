@@ -27,9 +27,6 @@ void Instance::init(VkApplicationInfo appInfo, std::vector<const char*> extensio
         DebugMessenger::populateCreateInfo(debugMessengerCreateInfo);
         createInfo.pNext = &debugMessengerCreateInfo;
     }
-#ifdef __APPLE__
-    createInfo.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
-#endif
 
     vkCheck(vkCreateInstance(&createInfo, nullptr, &rawHandle()), "Failed to create instance");
 }
